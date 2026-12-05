@@ -21,7 +21,7 @@ public struct VariableBlurView: View, Animatable {
     case blurredBottomClearTop
   }
 
-  /// A linear profile for the fraction of the maximum blur radius to apply.
+  /// A profile along a straight axis for the fraction of the maximum blur radius to apply.
   public struct LinearGradientProfile: Equatable, Sendable {
     public struct Stop: Equatable, Sendable {
       /// The position along the gradient axis, from zero to one.
@@ -83,6 +83,24 @@ public struct VariableBlurView: View, Animatable {
         .init(location: 1, alpha: 1),
       ]
     )
+
+    /// Applies full blur at the start point and decays along the axis with a Gaussian curve.
+    ///
+    /// Sigma is the standard deviation as a fraction of the axis length. It must
+    /// be finite and positive. Smaller values concentrate the blur near the start.
+    public static func gaussian(
+      startPoint: CGPoint = CGPoint(x: 0.5, y: 0),
+      endPoint: CGPoint = CGPoint(x: 0.5, y: 1),
+      sigma: CGFloat = 0.25
+    ) -> Self {
+      precondition(sigma.isFinite && sigma > 0, "Gaussian sigma must be finite and positive")
+      let stops = (0...100).map { index in
+        let location = CGFloat(index) / 100
+        let distance = location / sigma
+        return Stop(location: location, alpha: exp(-0.5 * distance * distance))
+      }
+      return Self(startPoint: startPoint, endPoint: endPoint, stops: stops)
+    }
   }
 
   /// Describes the gradient independently of the animated blur radius.
@@ -176,7 +194,7 @@ public struct VariableBlurView: View, Animatable {
   /// The filter retains the image. Only effective mask changes regenerate it;
   /// radius updates and layout reuse the same image and backing layer.
   final class BackingView: UIView {
-    private var mask: Configuration.Mask?
+    private var cachedMask: Configuration.Mask?
 
     override class var layerClass: AnyClass {
       BackdropRuntime.layerClass
@@ -216,10 +234,10 @@ public struct VariableBlurView: View, Animatable {
       defer { CATransaction.commit() }
 
       let mask = configuration.mask
-      if self.mask != mask {
+      if cachedMask != mask {
         let image = GradientMask.makeImage(configuration: configuration)
         layer.setValue(image, forKeyPath: BackdropRuntime.maskKeyPath)
-        self.mask = mask
+        cachedMask = mask
       }
       // SwiftUI supplies interpolated samples. Implicit layer animations would
       // interpolate them a second time and lag behind the intended radius.

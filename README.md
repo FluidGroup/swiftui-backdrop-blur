@@ -108,9 +108,15 @@ VariableBlurView(
 
 For common layouts, use `.init(gradient: .blurredLeftClearRight)`,
 `.init(gradient: .blurredRightClearLeft)`, or
-`.init(gradient: .blurredTopAndBottom)` (clear at the center). A custom gradient
-overrides `direction` and `startOffset`. Set `configuration.gradient` to `nil`
-to return to the direction and offset.
+`.init(gradient: .blurredTopAndBottom)` (clear at the center). For a Gaussian
+falloff from top to bottom, use `.init(gradient: .gaussian())`. Set
+`startPoint` and `endPoint` to change the axis, and use `sigma` to adjust the
+width of the falloff as a fraction of that axis (default: `0.25`). Smaller
+values concentrate the blur near the start; larger values may retain blur at
+the other end.
+
+A custom gradient overrides `direction` and `startOffset`. Set
+`configuration.gradient` to `nil` to return to the direction and offset.
 
 The 100 × 100 alpha mask is drawn with Core Graphics and retained by each backing
 view. It is regenerated only when the effective gradient changes. Radius

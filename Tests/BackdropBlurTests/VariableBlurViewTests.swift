@@ -85,6 +85,28 @@ struct VariableBlurViewTests {
   }
 
   @Test
+  func gaussianFalloffUsesSigmaAndTheConfiguredAxis() throws {
+    let top = VariableBlurView.GradientMask.makeImage(
+      configuration: .init(gradient: .gaussian())
+    )
+    let right = VariableBlurView.GradientMask.makeImage(
+      configuration: .init(
+        gradient: .gaussian(
+          startPoint: CGPoint(x: 1, y: 0.5), endPoint: CGPoint(x: 0, y: 0.5), sigma: 0.5
+        )
+      )
+    )
+
+    #expect(try alpha(top, row: 0) > 0.98)
+    #expect(try abs(alpha(top, row: 24) - 0.62) < 0.02)
+    #expect(try abs(alpha(top, row: 49) - 0.14) < 0.02)
+    #expect(try alpha(top, row: 99) < 0.02)
+    #expect(try alpha(right, row: 49, column: 99) > 0.98)
+    #expect(try abs(alpha(right, row: 49, column: 49) - 0.61) < 0.02)
+    #expect(try abs(alpha(right, row: 49, column: 0) - 0.14) < 0.02)
+  }
+
+  @Test
   func radiusAndLayoutReuseTheMaskWhileConfigurationReplacesIt() throws {
     let view = VariableBlurView.BackingView(maxBlurRadius: 20, configuration: .init())
     let layer = view.layer
