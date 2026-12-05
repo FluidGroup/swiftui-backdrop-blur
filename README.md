@@ -83,9 +83,39 @@ animates with SwiftUI; direction and offset changes apply immediately.
 - Positive values leave a fully clear region near the opposite edge.
 - Negative values leave some blur at the opposite edge.
 
-The 100 × 100 alpha mask is drawn with Core Graphics and retained by each
-backing view. Only direction or offset changes regenerate it. Radius animations
-and layout changes reuse the mask. No Core Image context or filter is created.
+For more control, supply a linear gradient profile. Its endpoints use normalized
+view coordinates: `(0, 0)` is the top left and `(1, 1)` is the bottom right.
+Each stop's alpha is the fraction of the maximum radius to apply. Use at least
+two stops with strictly increasing locations; both locations and alpha values
+are in `0...1`. The first and last alpha values extend beyond their stops.
+
+```swift
+VariableBlurView(
+  maxBlurRadius: 24,
+  configuration: .init(
+    gradient: .init(
+      startPoint: CGPoint(x: 0.25, y: 0),
+      endPoint: CGPoint(x: 0.75, y: 1),
+      stops: [
+        .init(location: 0, alpha: 1),
+        .init(location: 0.6, alpha: 0.25),
+        .init(location: 1, alpha: 0),
+      ]
+    )
+  )
+)
+```
+
+For common layouts, use `.init(gradient: .blurredLeftClearRight)`,
+`.init(gradient: .blurredRightClearLeft)`, or
+`.init(gradient: .blurredTopAndBottom)` (clear at the center). A custom gradient
+overrides `direction` and `startOffset`. Set `configuration.gradient` to `nil`
+to return to the direction and offset.
+
+The 100 × 100 alpha mask is drawn with Core Graphics and retained by each backing
+view. It is regenerated only when the effective gradient changes. Radius
+animations and layout changes reuse the mask, and gradient changes are not
+animated. No Core Image context or filter is created.
 
 Both views add no tint and disable interaction on their UIKit backing views.
 They sample live content behind their bounds rather than taking a snapshot.

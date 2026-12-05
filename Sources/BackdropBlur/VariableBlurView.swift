@@ -21,6 +21,70 @@ public struct VariableBlurView: View, Animatable {
     case blurredBottomClearTop
   }
 
+  /// A linear profile for the fraction of the maximum blur radius to apply.
+  public struct LinearGradientProfile: Equatable, Sendable {
+    public struct Stop: Equatable, Sendable {
+      /// The position along the gradient axis, from zero to one.
+      public let location: CGFloat
+      /// The fraction of the maximum radius to apply, from zero to one.
+      public let alpha: CGFloat
+
+      public init(location: CGFloat, alpha: CGFloat) {
+        self.location = location
+        self.alpha = alpha
+      }
+    }
+
+    /// The start of the gradient in normalized view coordinates.
+    public let startPoint: CGPoint
+    /// The end of the gradient in normalized view coordinates.
+    public let endPoint: CGPoint
+    public let stops: [Stop]
+
+    /// Creates a gradient with distinct endpoints in the zero-to-one coordinate
+    /// space, where (0, 0) is the top left and (1, 1) is the bottom right.
+    /// Supply at least two stops with strictly increasing locations. The first
+    /// and last alpha values extend beyond their respective stops.
+    public init(startPoint: CGPoint, endPoint: CGPoint, stops: [Stop]) {
+      precondition(
+        [startPoint, endPoint].allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) }
+          && startPoint != endPoint,
+        "Gradient endpoints must be distinct and within the normalized coordinate space"
+      )
+      precondition(
+        stops.count >= 2
+          && stops.allSatisfy { (0...1).contains($0.location) && (0...1).contains($0.alpha) }
+          && zip(stops, stops.dropFirst()).allSatisfy { $0.0.location < $0.1.location },
+        "Gradient needs at least two stops with increasing locations and alpha values in 0...1"
+      )
+      self.startPoint = startPoint
+      self.endPoint = endPoint
+      self.stops = stops
+    }
+
+    public static let blurredLeftClearRight = LinearGradientProfile(
+      startPoint: CGPoint(x: 0, y: 0.5),
+      endPoint: CGPoint(x: 1, y: 0.5),
+      stops: [.init(location: 0, alpha: 1), .init(location: 1, alpha: 0)]
+    )
+
+    public static let blurredRightClearLeft = LinearGradientProfile(
+      startPoint: CGPoint(x: 1, y: 0.5),
+      endPoint: CGPoint(x: 0, y: 0.5),
+      stops: [.init(location: 0, alpha: 1), .init(location: 1, alpha: 0)]
+    )
+
+    public static let blurredTopAndBottom = LinearGradientProfile(
+      startPoint: CGPoint(x: 0.5, y: 0),
+      endPoint: CGPoint(x: 0.5, y: 1),
+      stops: [
+        .init(location: 0, alpha: 1),
+        .init(location: 0.5, alpha: 0),
+        .init(location: 1, alpha: 1),
+      ]
+    )
+  }
+
   /// Describes the gradient independently of the animated blur radius.
   ///
   /// Changes replace the cached mask immediately; they are not interpolated.
@@ -35,6 +99,9 @@ public struct VariableBlurView: View, Animatable {
     /// finite and less than one so the gradient retains a positive length.
     public var startOffset: CGFloat
 
+    /// Overrides direction and offset when set. Set to nil to use them again.
+    public var gradient: LinearGradientProfile?
+
     /// Creates a gradient whose clear endpoint is offset by a fraction of height.
     ///
     /// - Parameters:
@@ -45,12 +112,30 @@ public struct VariableBlurView: View, Animatable {
       self.direction = direction
       self.startOffset = startOffset
     }
+
+    /// Creates a configuration using a custom linear gradient.
+    public init(gradient: LinearGradientProfile) {
+      self.init()
+      self.gradient = gradient
+    }
+
+    enum Mask: Equatable {
+      case vertical(direction: Direction, startOffset: CGFloat)
+      case linear(LinearGradientProfile)
+    }
+
+    var mask: Mask {
+      if let gradient {
+        return .linear(gradient)
+      }
+      return .vertical(direction: direction, startOffset: startOffset)
+    }
   }
 
   /// The maximum blur radius. Must be finite and nonnegative.
   public nonisolated var maxBlurRadius: CGFloat
 
-  /// The direction and clear endpoint used to generate the mask.
+  /// The profile used to generate the mask.
   public var configuration: Configuration
 
   /// Clamps negative spring overshoot while SwiftUI interpolates the radius.
@@ -88,10 +173,10 @@ public struct VariableBlurView: View, Animatable {
 
   /// Owns the native backdrop filter and a single mask for this view's lifetime.
   ///
-  /// The filter retains the image. Only direction or offset changes regenerate
-  /// it; radius updates and layout reuse the same image and backing layer.
+  /// The filter retains the image. Only effective mask changes regenerate it;
+  /// radius updates and layout reuse the same image and backing layer.
   final class BackingView: UIView {
-    private var maskConfiguration: Configuration?
+    private var mask: Configuration.Mask?
 
     override class var layerClass: AnyClass {
       BackdropRuntime.layerClass
@@ -130,10 +215,11 @@ public struct VariableBlurView: View, Animatable {
       CATransaction.setDisableActions(true)
       defer { CATransaction.commit() }
 
-      if maskConfiguration != configuration {
+      let mask = configuration.mask
+      if self.mask != mask {
         let image = GradientMask.makeImage(configuration: configuration)
         layer.setValue(image, forKeyPath: BackdropRuntime.maskKeyPath)
-        maskConfiguration = configuration
+        self.mask = mask
       }
       // SwiftUI supplies interpolated samples. Implicit layer animations would
       // interpolate them a second time and lag behind the intended radius.

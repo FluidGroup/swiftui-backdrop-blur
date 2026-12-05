@@ -40,6 +40,51 @@ struct VariableBlurViewTests {
   }
 
   @Test
+  func customGradientUsesNormalizedEndpointsAndOrderedStops() throws {
+    let image = VariableBlurView.GradientMask.makeImage(
+      configuration: .init(
+        gradient: .init(
+          startPoint: CGPoint(x: 0.25, y: 0.25),
+          endPoint: CGPoint(x: 0.75, y: 0.75),
+          stops: [
+            .init(location: 0, alpha: 1),
+            .init(location: 0.5, alpha: 0.2),
+            .init(location: 1, alpha: 0.6),
+          ]
+        )
+      )
+    )
+
+    #expect(try alpha(image, row: 0, column: 0) > 0.98)
+    #expect(try abs(alpha(image, row: 49, column: 50) - 0.2) < 0.02)
+    #expect(try abs(alpha(image, row: 74, column: 25) - 0.2) < 0.02)
+    #expect(try abs(alpha(image, row: 99, column: 99) - 0.6) < 0.02)
+  }
+
+  @Test
+  func presetsBlurHorizontalOrOpposingEdges() throws {
+    let left = VariableBlurView.GradientMask.makeImage(
+      configuration: .init(gradient: .blurredLeftClearRight)
+    )
+    let right = VariableBlurView.GradientMask.makeImage(
+      configuration: .init(gradient: .blurredRightClearLeft)
+    )
+    let both = VariableBlurView.GradientMask.makeImage(
+      configuration: .init(gradient: .blurredTopAndBottom)
+    )
+
+    for row in [0, 49, 99] {
+      #expect(try alpha(left, row: row, column: 0) > 0.98)
+      #expect(try alpha(left, row: row, column: 99) < 0.02)
+      #expect(try alpha(right, row: row, column: 0) < 0.02)
+      #expect(try alpha(right, row: row, column: 99) > 0.98)
+    }
+    #expect(try alpha(both, row: 0) > 0.98)
+    #expect(try alpha(both, row: 49) < 0.02)
+    #expect(try alpha(both, row: 99) > 0.98)
+  }
+
+  @Test
   func radiusAndLayoutReuseTheMaskWhileConfigurationReplacesIt() throws {
     let view = VariableBlurView.BackingView(maxBlurRadius: 20, configuration: .init())
     let layer = view.layer
@@ -71,6 +116,40 @@ struct VariableBlurViewTests {
     #expect((layer.value(forKeyPath: BackdropRuntime.edgeNormalizationKeyPath) as? NSNumber)?.boolValue == true)
   }
 
+  @Test
+  func customMaskIsReusedUntilTheEffectiveProfileChanges() throws {
+    var configuration = VariableBlurView.Configuration(gradient: .blurredLeftClearRight)
+    let view = VariableBlurView.BackingView(maxBlurRadius: 20, configuration: configuration)
+    let layer = view.layer
+    let original = try maskImage(layer)
+
+    view.update(maxBlurRadius: 8, configuration: configuration)
+    view.bounds = CGRect(x: 0, y: 0, width: 240, height: 320)
+    view.layoutIfNeeded()
+    #expect(try maskImage(layer) === original)
+    #expect((layer.value(forKeyPath: BackdropRuntime.radiusKeyPath) as? NSNumber)?.doubleValue == 8)
+
+    configuration.direction = .blurredBottomClearTop
+    configuration.startOffset = 0.5
+    view.update(maxBlurRadius: 8, configuration: configuration)
+    #expect(try maskImage(layer) === original)
+
+    configuration.gradient = .blurredRightClearLeft
+    view.update(maxBlurRadius: 8, configuration: configuration)
+    let flipped = try maskImage(layer)
+    #expect(flipped !== original)
+    #expect(try alpha(flipped, row: 49, column: 99) > 0.98)
+
+    configuration.gradient = nil
+    view.update(maxBlurRadius: 8, configuration: configuration)
+    let fallback = try maskImage(layer)
+    #expect(fallback !== flipped)
+    #expect(try alpha(fallback, row: 25) == 0)
+    #expect(try alpha(fallback, row: 99) > 0.98)
+    #expect(view.layer === layer)
+    #expect(layer.filters?.count == 1)
+  }
+
   /// Validates the Core Foundation type before bridging the filter's KVC value.
   private func maskImage(_ layer: CALayer) throws -> CGImage {
     let value = try #require(layer.value(forKeyPath: BackdropRuntime.maskKeyPath))
@@ -79,9 +158,9 @@ struct VariableBlurViewTests {
   }
 
   /// Reads alpha in the generated RGBA image's row order, with row zero at the top.
-  private func alpha(_ image: CGImage, row: Int) throws -> Double {
+  private func alpha(_ image: CGImage, row: Int, column: Int? = nil) throws -> Double {
     let data = try #require(image.dataProvider?.data)
     let bytes = try #require(CFDataGetBytePtr(data))
-    return Double(bytes[row * image.bytesPerRow + (image.width / 2) * 4 + 3]) / 255
+    return Double(bytes[row * image.bytesPerRow + (column ?? image.width / 2) * 4 + 3]) / 255
   }
 }

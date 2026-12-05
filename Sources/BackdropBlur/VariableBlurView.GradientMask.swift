@@ -2,22 +2,52 @@ import CoreGraphics
 
 extension VariableBlurView {
 
-  /// Rasterizes a vertical alpha gradient without a Core Image context.
+  /// Rasterizes a linear alpha gradient without a Core Image context.
   ///
   /// Opaque pixels request the maximum radius; transparent pixels request zero.
   /// The filter maps this fixed-size image over the backdrop bounds, so layout
   /// does not require another bitmap. The caller owns cache invalidation.
   enum GradientMask {
 
-    /// Creates a premultiplied RGBA image with alpha increasing to the blurred edge.
+    /// Creates a premultiplied RGBA image encoding the blur radius distribution.
     static func makeImage(configuration: Configuration) -> CGImage {
-      precondition(
-        configuration.startOffset.isFinite && configuration.startOffset < 1,
-        "Gradient start offset must be finite and less than one"
-      )
-
       let width = 100
       let height = 100
+      let startPoint: CGPoint
+      let endPoint: CGPoint
+      let components: [CGFloat]
+      let locations: [CGFloat]
+
+      switch configuration.mask {
+      case let .vertical(direction, startOffset):
+        precondition(
+          startOffset.isFinite && startOffset < 1,
+          "Gradient start offset must be finite and less than one"
+        )
+        switch direction {
+        case .blurredTopClearBottom:
+          startPoint = CGPoint(x: 0, y: CGFloat(height))
+          endPoint = CGPoint(x: 0, y: startOffset * CGFloat(height))
+        case .blurredBottomClearTop:
+          startPoint = .zero
+          endPoint = CGPoint(x: 0, y: (1 - startOffset) * CGFloat(height))
+        }
+        components = [0, 0, 0, 1, 0, 0, 0, 0]
+        locations = [0, 1]
+      case let .linear(profile):
+        // View coordinates are top-left; the bitmap drawing context is bottom-left.
+        startPoint = CGPoint(
+          x: profile.startPoint.x * CGFloat(width),
+          y: (1 - profile.startPoint.y) * CGFloat(height)
+        )
+        endPoint = CGPoint(
+          x: profile.endPoint.x * CGFloat(width),
+          y: (1 - profile.endPoint.y) * CGFloat(height)
+        )
+        components = profile.stops.flatMap { [0, 0, 0, $0.alpha] }
+        locations = profile.stops.map(\.location)
+      }
+
       let colorSpace = CGColorSpaceCreateDeviceRGB()
       guard
         let context = CGContext(
@@ -32,31 +62,18 @@ extension VariableBlurView {
         ),
         let gradient = CGGradient(
           colorSpace: colorSpace,
-          colorComponents: [0, 0, 0, 1, 0, 0, 0, 0],
-          locations: [0, 1],
-          count: 2
+          colorComponents: components,
+          locations: locations,
+          count: locations.count
         )
       else {
         preconditionFailure("Unable to create the variable blur gradient bitmap")
       }
 
-      let blurredY: CGFloat
-      let clearY: CGFloat
-      // The bitmap context uses bottom-left drawing coordinates, while row zero
-      // of the resulting CGImage is its top edge.
-      switch configuration.direction {
-      case .blurredTopClearBottom:
-        blurredY = CGFloat(height)
-        clearY = configuration.startOffset * CGFloat(height)
-      case .blurredBottomClearTop:
-        blurredY = 0
-        clearY = (1 - configuration.startOffset) * CGFloat(height)
-      }
-
       context.drawLinearGradient(
         gradient,
-        start: CGPoint(x: 0, y: blurredY),
-        end: CGPoint(x: 0, y: clearY),
+        start: startPoint,
+        end: endPoint,
         options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
       )
       guard let image = context.makeImage() else {
